@@ -120,7 +120,7 @@ export const executeFlow = async (
       context.mongoConnection = userMongoConnection;
 
       await traverseFlow(flow, startNode, context, startTime);
-
+      // console.log(context)
       if (!context.response) {
         throw Object.assign(new Error("No response node reached"), {
           status: 500,
@@ -133,7 +133,7 @@ export const executeFlow = async (
           "Content-Type": "application/json",
           ...context.response.headers,
         },
-        body: context.response.body ?? { success: true },
+        body: context?.response?.body,
       };
     })();
 
@@ -272,14 +272,17 @@ const traverseFlow = async (flow, node, context, startTime) => {
             // Keep as string if not valid JSON
           }
         }
-
+       console.log(
+  context.variables[context?.outVar?.toString()]
+)
+        // console.log(context.variables[node?.data?.config?.outputVar])
         context.response = {
           status: node.data?.statusCode ?? node.data?.config?.statusCode ?? 200,
           headers: safeEvaluate(
             node.data?.headers ?? node.data?.config?.headers ?? {},
             context,
           ),
-          body: evaluatedBody,
+          body: context.variables[context?.outVar?.toString()],
         };
         return;
       }
@@ -462,9 +465,11 @@ const executeMongoFind = async (node, context) => {
       .toArray();
 
     console.log(`[MongoFind] Found ${results.length} documents`);
-
+    // console.log(results)
     // Store in outputVar if provided, otherwise use node ID
     const varName = outputVar || node.id;
+    context.response=results;
+    context.outVar = varName
     context.variables[varName] = results;
   } catch (err) {
     console.log(`[MongoFind] ERROR: ${err.message}`);

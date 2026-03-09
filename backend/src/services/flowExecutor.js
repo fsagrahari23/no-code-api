@@ -75,7 +75,7 @@ export const executeUserFlow = async (project, requestContext) => {
     }
 
     const result = await executeFlow(project.flow, requestContext, client);
-
+     console.log(result)
     return result;
   } catch (error) {
     console.error("[Flow Executor] Execution failed:", {
