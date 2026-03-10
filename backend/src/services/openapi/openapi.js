@@ -7,10 +7,10 @@ import { generateOpenAPISpec } from "../../utils/openapiGenerator.js";
 const router = express.Router({ mergeParams: true });
 
 // Serve Swagger UI
-router.get("/docs", async (req, res) => {
+router.get("/docs/:username/:projectSlug", async (req, res) => {
   const { username, projectSlug } = req.params;
   const spec = await generateOpenAPISpec(username, projectSlug);
-
+   console.log(spec)
   res.send(`
     <!DOCTYPE html>
     <html>

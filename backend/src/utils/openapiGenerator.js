@@ -30,13 +30,13 @@ export const generateOpenAPISpec = async (username, projectSlug) => {
     typeof flow.edges === "string" ? JSON.parse(flow.edges) : flow.edges;
 
   if (!nodes || nodes.length === 0) return null;
-
+   console.log(nodes)
   const paths = {};
   const components = { schemas: {} };
 
   // Extract HTTP Method nodes
-  const httpNodes = nodes.filter((n) => n.type === "httpMethod");
-  const responseNodes = nodes.filter((n) => n.type === "response");
+  const httpNodes = nodes.filter((n) => n.data?.nodeType === "httpMethod");
+  const responseNodes = nodes.filter((n) => n.data?.nodeType === "response");
 
   for (const httpNode of httpNodes) {
     const config = httpNode.data?.config || {};

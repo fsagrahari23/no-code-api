@@ -272,17 +272,14 @@ const traverseFlow = async (flow, node, context, startTime) => {
             // Keep as string if not valid JSON
           }
         }
-       console.log(
-  context.variables[context?.outVar?.toString()]
-)
-        // console.log(context.variables[node?.data?.config?.outputVar])
+       
         context.response = {
           status: node.data?.statusCode ?? node.data?.config?.statusCode ?? 200,
           headers: safeEvaluate(
             node.data?.headers ?? node.data?.config?.headers ?? {},
             context,
           ),
-          body: context.variables[context?.outVar?.toString()],
+          body: { [context.outVar]:context.variables[context?.outVar?.toString()]},
         };
         return;
       }
@@ -402,27 +399,32 @@ const safeEvaluate = (expr, context) => {
 
 // Helper to parse JSON strings into objects
 const parseIfJsonString = (value) => {
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    if (
-      (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
-      (trimmed.startsWith("[") && trimmed.endsWith("]"))
-    ) {
+  if (typeof value !== "string") return value;
+
+  let trimmed = value.trim();
+
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
       try {
-        return JSON.parse(trimmed);
-      } catch (e) {
-        // Try to evaluate as JS object literal
-        try {
-          return new Function(`return (${trimmed})`)();
-        } catch (e2) {
-          return value;
+        // attempt simple fixes
+        trimmed = trimmed.replace(/,\s*}/g, "}");
+        trimmed = trimmed.replace(/,\s*]/g, "]");
+
+        if (!trimmed.endsWith("}") && trimmed.startsWith("{")) {
+          trimmed += "}";
         }
+
+        return JSON.parse(trimmed);
+      } catch {
+        return value;
       }
     }
   }
+
   return value;
 };
-
 const executeMongoFind = async (node, context) => {
   const {
     collection = "items",
@@ -465,7 +467,6 @@ const executeMongoFind = async (node, context) => {
       .toArray();
 
     console.log(`[MongoFind] Found ${results.length} documents`);
-    // console.log(results)
     // Store in outputVar if provided, otherwise use node ID
     const varName = outputVar || node.id;
     context.response=results;
@@ -483,30 +484,33 @@ const executeMongoInsert = async (node, context) => {
     document = {},
     outputVar,
   } = node.data?.config || {};
+
   const evaluatedDoc = parseIfJsonString(safeEvaluate(document, context));
 
-  console.log(
-    `[MongoInsert] Collection: ${collection}, Document:`,
-    evaluatedDoc,
-  );
+  console.log(`[MongoInsert] Collection: ${collection}, Document:`, evaluatedDoc);
 
   try {
     if (!context.mongoConnection) {
       throw new Error("No database connection available");
     }
 
-    const db = context.mongoConnection.db();
-    const col = db.collection(collection);
-
     if (!/^[a-zA-Z0-9_-]+$/.test(collection)) {
       throw new Error(`Invalid collection name: ${collection}`);
     }
 
-    // Ensure evaluatedDoc is an object
-    const docToInsert =
+    const db = context.mongoConnection.db();
+    const col = db.collection(collection);
+
+    // Ensure document is an object
+    let docToInsert =
       typeof evaluatedDoc === "object" && evaluatedDoc !== null
         ? evaluatedDoc
         : { value: evaluatedDoc };
+
+    // Merge with context variables if needed
+    if (context.variables) {
+      docToInsert = mergeDocument(context.variables, docToInsert);
+    }
 
     const result = await col.insertOne({
       ...docToInsert,
@@ -514,13 +518,18 @@ const executeMongoInsert = async (node, context) => {
       updatedAt: new Date(),
     });
 
+    context.outVar = outputVar;
+
     const varName = outputVar || node.id;
-    context.variables[varName] = { insertedId: result.insertedId };
+
+    context.variables[varName] = {
+      insertedId: result.insertedId,
+      ...docToInsert,
+    };
   } catch (err) {
     throw new Error(`Insert failed in "${collection}": ${err.message}`);
   }
 };
-
 const executeMongoUpdate = async (node, context) => {
   const {
     collection = "items",
@@ -634,7 +643,7 @@ const executeMongoDelete = async (node, context) => {
 const executeCondition = async (flow, node, context, startTime) => {
   const { condition = "true" } = node.data?.config || {};
   const evaluatedCondition = safeEvaluate(condition, context);
-
+  console.log(evaluatedCondition,condition)
   const edgeHandle = evaluatedCondition ? "if" : "else";
   const edge = flow.edges.find(
     (e) => e.source === node.id && e.sourceHandle === edgeHandle,
@@ -734,3 +743,17 @@ export const compileFlow = (flow) => {
     compiledAt: new Date().toISOString(),
   };
 };
+
+function mergeDocument(existing = {}, incoming = {}) {
+  const result = { ...existing };
+
+  for (const key of Object.keys(incoming)) {
+    if (result[key] && typeof result[key] === "object" && typeof incoming[key] === "object") {
+      result[key] = { ...result[key], ...incoming[key] };
+    } else {
+      result[key] = incoming[key];
+    }
+  }
+
+  return result;
+}

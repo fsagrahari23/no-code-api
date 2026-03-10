@@ -11,7 +11,7 @@ import logsRoutes from "./src/services/logs/routes.js";
 import adminRoutes from "./src/services/admin/routes.js";
 import { errorHandler } from "./src/middleware/errorHandler.js";
 import { sql } from "./src/config/db.js";
-
+import docsRoute from "./src/services/openapi/openapi.js"
 const app = express();
 
 // Middleware
@@ -42,6 +42,7 @@ app.use("/api/projects", projectRoutes);
 app.use("/api/flows", flowRoutes);
 app.use("/api/logs", logsRoutes);
 app.use("/api/admin", adminRoutes);
+app.use("/api",docsRoute)
 
 // API Gateway (public endpoints) - capture remaining path with wildcard
 app.use("/:username/:projectSlug/*path", apiGatewayRoutes);
