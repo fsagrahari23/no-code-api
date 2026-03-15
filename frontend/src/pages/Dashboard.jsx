@@ -5,6 +5,7 @@ import { useDispatch, useSelector } from "react-redux";
 import { Link } from "react-router-dom";
 import {
   fetchProjects,
+  fetchProjectApiKeys,
   createProject,
   deleteProject,
   updateProject,
@@ -25,16 +26,19 @@ import {
 export default function Dashboard() {
   const dispatch = useDispatch();
   const { user } = useSelector((state) => state.auth);
-  const { projects, loading } = useSelector((state) => state.projects);
+  const { projects, loading, projectApiKeys } = useSelector(
+    (state) => state.projects,
+  );
 
   // UI States
   const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all"); // "", "active", "draft", "archived"
+  const [statusFilter, setStatusFilter] = useState(""); // "", "active", "draft", "archived"
 
   // Create Modal
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [showMongoUri, setShowMongoUri] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
+  const [lastCreatedApiKey, setLastCreatedApiKey] = useState("");
   const [formData, setFormData] = useState({
     name: "",
     mongoUri: "",
@@ -49,6 +53,7 @@ export default function Dashboard() {
 
   useEffect(() => {
     dispatch(fetchProjects());
+    dispatch(fetchProjectApiKeys());
   }, [dispatch]);
 
   // SEARCH + FILTER
@@ -83,7 +88,7 @@ export default function Dashboard() {
     if (!validateForm() || isCreating) return;
     setIsCreating(true);
     try {
-      await dispatch(
+      const createdProject = await dispatch(
         createProject({
           name: formData.name.trim(),
           slug: formData.name
@@ -95,6 +100,15 @@ export default function Dashboard() {
           description: formData.description.trim() || undefined,
         }),
       ).unwrap();
+
+      if (!createdProject?.apiKey) {
+        throw new Error(
+          "Project was not finalized because API key was not generated",
+        );
+      }
+
+      setLastCreatedApiKey(createdProject.apiKey);
+      dispatch(fetchProjectApiKeys());
       setIsCreateOpen(false);
       setFormData({ name: "", mongoUri: "", description: "" });
       setShowMongoUri(false);
@@ -137,11 +151,17 @@ export default function Dashboard() {
       {/* Header */}
       <header className="border-b border-slate-800 px-8 py-6 flex justify-between items-center">
         <h1 className="text-3xl font-bold text-emerald-400">Dashboard</h1>
-        <div className="flex items-center gap-6">
-          <span className="text-slate-400">{user?.email}</span>
+        <div className="flex items-center gap-4 sm:gap-6">
+          <span className="text-slate-400 hidden sm:inline">{user?.email}</span>
+          <Link
+            to="/profile"
+            className="px-4 py-2 rounded-lg bg-emerald-900/30 text-emerald-400 hover:bg-emerald-900/50 hover:text-emerald-300 transition font-medium border border-emerald-800/50"
+          >
+            Profile & API Keys
+          </Link>
           <button
             onClick={() => dispatch(logout())}
-            className="px-5 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 transition font-medium"
+            className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 transition font-medium text-slate-300"
           >
             Logout
           </button>
@@ -149,6 +169,8 @@ export default function Dashboard() {
       </header>
 
       <main className="max-w-7xl mx-auto px-8 py-12">
+        {/* Dashboard Content */}
+
         {/* Header + Controls */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-6 mb-10">
           <h2 className="text-3xl font-bold">
@@ -255,7 +277,7 @@ export default function Dashboard() {
                   </span>
                 </div>
 
-                <div class="flex gap-3 mb-3">
+                <div class="grid grid-cols-2 gap-3 mb-3">
                   <Link
                     to={`/project/${project.id}/builder`}
                     class="flex-1 py-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-center font-semibold transition"
@@ -267,6 +289,18 @@ export default function Dashboard() {
                     class="flex-1 py-3 rounded-lg border border-emerald-600 text-emerald-400 hover:bg-emerald-950 text-center font-semibold transition"
                   >
                     Test
+                  </Link>
+                  <Link
+                    to={`/project/${project.id}/logs`}
+                    class="flex-1 py-3 rounded-lg border border-cyan-700 text-cyan-300 hover:bg-cyan-950 text-center font-semibold transition"
+                  >
+                    Activity
+                  </Link>
+                  <Link
+                    to={`/project/${project.id}/stats`}
+                    class="flex-1 py-3 rounded-lg border border-amber-700 text-amber-300 hover:bg-amber-950 text-center font-semibold transition"
+                  >
+                    Stats
                   </Link>
                 </div>
                 <button

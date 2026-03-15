@@ -62,6 +62,9 @@ const decrypt = ({ iv, content, authTag }) => {
   }
 };
 
+const generateProjectApiKey = () =>
+  `nca_${crypto.randomBytes(24).toString("hex")}`;
+
 // ==================== VALIDATION MIDDLEWARE ====================
 const validate = (req, res, next) => {
   const errors = validationResult(req);
@@ -92,6 +95,83 @@ router.get(
     } catch (err) {
       console.error("GET /projects error:", err);
       res.status(500).json({ error: "Failed to fetch projects" });
+    }
+  }),
+);
+
+/**
+ * GET /api/projects/api-keys
+ */
+router.get(
+  "/api-keys",
+  authenticate,
+  asyncHandler(async (req, res) => {
+    try {
+      const result = await query(
+        `SELECT ak.id, ak.project_id, ak.name, ak.key, ak.active, ak.created_at,
+                p.name AS project_name, p.slug AS project_slug
+         FROM api_keys ak
+         LEFT JOIN projects p ON p.id = ak.project_id
+         WHERE ak.user_id = $1
+         ORDER BY ak.created_at DESC`,
+        [req.userId],
+      );
+      res.json(result.rows);
+    } catch (err) {
+      console.error("GET /projects/api-keys error:", err);
+      res.status(500).json({ error: "Failed to fetch API keys" });
+    }
+  }),
+);
+
+/**
+ * GET /api/projects/:id/stats
+ */
+router.get(
+  "/:id/stats",
+  authenticate,
+  asyncHandler(async (req, res) => {
+    try {
+      const projectResult = await query(
+        "SELECT id, name FROM projects WHERE id = $1 AND user_id = $2",
+        [req.params.id, req.userId],
+      );
+      if (projectResult.rows.length === 0) {
+        return res.status(404).json({ error: "Project not found" });
+      }
+
+      const flowCountResult = await query(
+        "SELECT COUNT(*)::int AS total_flows FROM flows WHERE project_id = $1 AND user_id = $2",
+        [req.params.id, req.userId],
+      );
+
+      const requestStatsResult = await query(
+        `SELECT
+            COUNT(*)::int AS total_requests,
+            COALESCE(AVG(duration), 0)::numeric(10,2) AS avg_execution_time_ms
+         FROM logs
+         WHERE project_id = $1 AND user_id = $2`,
+        [req.params.id, req.userId],
+      );
+
+      const totalFlows = flowCountResult.rows[0]?.total_flows || 0;
+      const totalRequests = requestStatsResult.rows[0]?.total_requests || 0;
+      const averageRequests =
+        totalFlows > 0 ? Number((totalRequests / totalFlows).toFixed(2)) : 0;
+
+      res.json({
+        projectId: Number(req.params.id),
+        projectName: projectResult.rows[0].name,
+        totalWorkflows: totalFlows,
+        totalRequests,
+        averageRequestsPerWorkflow: averageRequests,
+        averageExecutionTimeMs: Number(
+          requestStatsResult.rows[0]?.avg_execution_time_ms || 0,
+        ),
+      });
+    } catch (err) {
+      console.error("GET /projects/:id/stats error:", err);
+      res.status(500).json({ error: "Failed to fetch project stats" });
     }
   }),
 );
@@ -177,7 +257,36 @@ router.post(
           `${process.env.API_GATEWAY_URL?.replace(/\/+$/, "")}/${req.user.username}/${finalSlug}`,
         ],
       );
-      res.status(201).json(insertResult.rows[0]);
+
+      if (insertResult.rows.length === 0) {
+        return res.status(500).json({ error: "Project creation failed" });
+      }
+
+      const project = insertResult.rows[0];
+      const apiKey = generateProjectApiKey();
+
+      const keyInsertResult = await query(
+        `INSERT INTO api_keys (user_id, project_id, name, key, active)
+         VALUES ($1, $2, $3, $4, true)
+         RETURNING id, key, created_at`,
+        [req.userId, project.id, `${project.name} Default Key`, apiKey],
+      );
+
+      if (keyInsertResult.rows.length === 0) {
+        await query("DELETE FROM projects WHERE id = $1 AND user_id = $2", [
+          project.id,
+          req.userId,
+        ]);
+        return res.status(500).json({
+          error:
+            "Project creation failed because API key generation did not complete",
+        });
+      }
+
+      res.status(201).json({
+        ...project,
+        apiKey: keyInsertResult.rows[0].key,
+      });
     } catch (err) {
       console.error("Create project error:", err);
       res

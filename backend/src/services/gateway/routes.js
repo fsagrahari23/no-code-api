@@ -1,11 +1,11 @@
 import express from "express";
 import { query } from "../../config/db.js";
 import { executeFlow } from "../runtime/executor.js";
-import { apiKeyAuth } from "../../middleware/auth.js";
+import { gatewayApiKeyMiddleware } from "../../middleware/gatewayApiKey.js";
 import logger from "../../utils/logger.js";
 import { logRequest } from "../logs/logger.js";
 import { executeUserFlow } from "../flowExecutor.js";
-import { rateLimiter } from "../../middleware/rateLimiter.js";
+import crypto from "crypto";
 const router = express.Router({ mergeParams: true });
 
 // Helper: check if a URL path matches a route pattern (e.g. /users/:id matches /users/123)
@@ -47,13 +47,12 @@ const findMatchingFlow = (flows, method, path) => {
 };
 
 // Apply security middlewares
-router.use(apiKeyAuth); // Validate API key
-router.use(rateLimiter); // 100 req/15min per project
+router.use(gatewayApiKeyMiddleware);
 
 // Main API Gateway Logic
 router.use(async (req, res) => {
   const { username, projectSlug, path: pathParam } = req.params;
-  // In Express 5, wildcard *path params are arrays — join with "/"
+  // In Express 5, wildcard params might be arrays — join with "/"
   const pathAfterSlug = Array.isArray(pathParam)
     ? pathParam.join("/")
     : pathParam || "";
@@ -64,6 +63,7 @@ router.use(async (req, res) => {
   );
 
   const startTime = Date.now();
+  const deploymentId = crypto.randomUUID();
 
   try {
     // 1. Resolve User
@@ -79,18 +79,33 @@ router.use(async (req, res) => {
     const user = userResult.rows[0];
 
     // 2. Resolve Project + Encrypted MongoDB URI
-    const projectResult = await query(
-      "SELECT id, user_id, name, slug, mongo_uri, settings FROM projects WHERE user_id = $1 AND slug = $2 AND status = 'active'",
+    const projectResultDraft = await query(
+      "SELECT id, user_id, name, slug, mongo_uri, settings, status FROM projects WHERE user_id = $1 AND slug = $2",
       [user.id, projectSlug],
     );
 
-    if (projectResult.rows.length === 0) {
+    if (projectResultDraft.rows.length === 0) {
       return res.status(404).json({
         error: "Not found",
-        message: "Project not found or not active",
+        message: "Project not found",
       });
     }
-    const project = projectResult.rows[0];
+
+    const project = projectResultDraft.rows[0];
+
+    if (project.status === "archived") {
+      return res.status(403).json({
+        error: "Project Archived",
+        message: "This project has been archived.",
+      });
+    }
+    
+    if (project.status !== "active") {
+        return res.status(403).json({
+          error: "Project Draft",
+          message: "Project is in 'Draft' mode. Please change its status to 'Active' visually in the project dashboard.",
+        });
+    }
 
     // 3. Get ALL deployed flows for this project and match by method + path
     const flowResult = await query(
@@ -160,10 +175,13 @@ router.use(async (req, res) => {
       projectId: project.id,
       flowId: matchingFlow.id,
       userId: user.id,
+      apiKeyId: req.apiKeyId,
+      deploymentId,
       method: req.method,
       path: fullPath,
       status: result.status || 200,
       duration,
+      requestCount: 1,
       requestBody: req.body,
       responseBody: result.body,
       error: null,
@@ -175,6 +193,7 @@ router.use(async (req, res) => {
       .set({
         "Content-Type": "application/json",
         "X-Response-Time": `${duration}ms`,
+        "X-Deployment-Id": deploymentId,
         ...result.headers,
       })
       .json(result.body);

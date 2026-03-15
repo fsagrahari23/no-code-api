@@ -138,17 +138,22 @@
 
 import { useParams, Link } from "react-router-dom";
 import { useState, useEffect } from "react";
-import { useSelector } from "react-redux";
+import { useSelector, useDispatch } from "react-redux";
+import { fetchProjectApiKeys } from "../store/slices/projectsSlice";
 import axios from "axios";
+import ProjectTabs from "../components/ProjectTabs.jsx";
 
 export default function Playground() {
   const { projectId } = useParams();
+  const dispatch = useDispatch();
   const { user, token } = useSelector((state) => state.auth);
+  const { projectApiKeys } = useSelector((state) => state.projects);
 
   const [project, setProject] = useState(null);
   const [method, setMethod] = useState("GET");
   const [path, setPath] = useState("/");
   const [headers, setHeaders] = useState({});
+  const [apiKey, setApiKey] = useState("");
   const [body, setBody] = useState("");
   const [response, setResponse] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -167,8 +172,23 @@ export default function Playground() {
         console.error("Failed to fetch project:", err);
       }
     };
-    if (token && projectId) fetchProject();
-  }, [token, projectId]);
+    if (token && projectId) {
+      fetchProject();
+      dispatch(fetchProjectApiKeys());
+    }
+  }, [token, projectId, dispatch]);
+
+  // Automatically pre-fill the API key for this project
+  useEffect(() => {
+    if (projectApiKeys.length > 0 && projectId) {
+      const keyObj = projectApiKeys.find(
+        (k) => String(k.project_id) === String(projectId),
+      );
+      if (keyObj && !apiKey) {
+        setApiKey(keyObj.key);
+      }
+    }
+  }, [projectApiKeys, projectId, apiKey]);
 
   const handleSend = async () => {
     setLoading(true);
@@ -185,6 +205,7 @@ export default function Playground() {
         url,
         headers: {
           "Content-Type": "application/json",
+          ...(apiKey ? { "x-api-key": apiKey } : {}),
           ...headers,
         },
       };
@@ -203,6 +224,7 @@ export default function Playground() {
     } catch (error) {
       setResponse({
         status: error.response?.status || 500,
+        data: error.response?.data || null,
         error: error.response?.data?.error || error.message,
       });
     }
@@ -222,6 +244,7 @@ export default function Playground() {
           ← Dashboard{" "}
         </Link>{" "}
         <h1 className="text-2xl font-bold mt-2">API Playground</h1>{" "}
+        <ProjectTabs />
       </header>
       <main className="max-w-6xl mx-auto px-8 py-12">
         <div className="grid grid-cols-2 gap-8">
@@ -256,6 +279,18 @@ export default function Playground() {
                 />
               </div>
 
+              <div>
+                <label className="block text-sm mb-2">API Key</label>
+                <input
+                  type="text"
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                  className="w-full px-4 py-2 rounded bg-slate-800 border border-slate-700 text-emerald-400 font-mono"
+                  placeholder="Paste your project's API key here"
+                />
+                <p className="text-xs text-slate-500 mt-1">Pre-filled with your project's active API key.</p>
+              </div>
+
               {(method === "POST" ||
                 method === "PUT" ||
                 method === "PATCH") && (
@@ -285,14 +320,29 @@ export default function Playground() {
           <div>
             <h2 className="text-xl font-bold mb-4">Response</h2>
 
-            <div className="p-4 rounded bg-slate-900 border border-slate-800 font-mono text-sm overflow-auto max-h-96">
+            <div className="p-4 rounded bg-slate-900 border border-slate-800 font-mono text-sm overflow-auto max-h-96 relative">
               {response ? (
                 <div>
-                  <div className="text-cyan-400 mb-2">
-                    Status: {response.status}
+                  <div
+                    className={`mb-2 font-bold ${
+                      response.status >= 200 && response.status < 300
+                        ? "text-emerald-400"
+                        : response.status === 429
+                          ? "text-red-500 text-lg" // Highlight rate limit error
+                          : "text-amber-400"
+                    }`}
+                  >
+                    Status: {response.status}{" "}
+                    {response.status === 429 && " (Rate Limit Exceeded)"}
                   </div>
 
-                  <div className="text-slate-400 whitespace-pre-wrap">
+                  {response.status === 429 && response.data?.usage && (
+                    <div className="mb-4 p-3 bg-red-950/50 border border-red-900 rounded text-red-300 text-xs">
+                      <strong>Limit Reached:</strong> You have made {response.data.usage.requestsThisMinute} requests, exceeding the limit of {response.data.usage.requestsPerMinute} requests per minute.
+                    </div>
+                  )}
+
+                  <div className="text-slate-300 whitespace-pre-wrap">
                     {JSON.stringify(response.data || response.error, null, 2)}
                   </div>
                 </div>

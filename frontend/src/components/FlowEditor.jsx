@@ -12,7 +12,11 @@ import ReactFlow, {
   useReactFlow,
 } from "reactflow";
 import "reactflow/dist/style.css";
-import { updateFlow } from "../store/slices/flowsSlice.js";
+import {
+  updateFlow,
+  startFlowExecution,
+  pollFlowExecution,
+} from "../store/slices/flowsSlice.js";
 import {
   pushHistory,
   undo,
@@ -48,8 +52,14 @@ const NODE_TYPES = {
 };
 
 const CustomNode = ({ data, isConnecting, id }) => {
-  const { nodeType, onNodeClick, isExecuting, isCompleted, executionOrder } =
-    data;
+  const {
+    nodeType,
+    onNodeClick,
+    isExecuting,
+    isCompleted,
+    executionOrder,
+    executionHint,
+  } = data;
 
   return (
     <div
@@ -148,6 +158,12 @@ const CustomNode = ({ data, isConnecting, id }) => {
               : "bg-cyan-400 opacity-50"
         }`}
       ></div>
+
+      {executionHint && (
+        <div className="mt-2 rounded bg-slate-950/70 px-2 py-1 text-[10px] text-slate-300 border border-slate-700">
+          {executionHint}
+        </div>
+      )}
     </div>
   );
 };
@@ -167,13 +183,24 @@ export default function FlowEditor({ flow }) {
   const [lastSaveTime, setLastSaveTime] = useState(null);
   const [saveStatus, setSaveStatus] = useState("idle"); // idle, saving, saved
   const [executionState, setExecutionState] = useState(null); // { currentNodeId, path: [], isRunning: boolean }
+  const [terminalLogs, setTerminalLogs] = useState([]);
+  const [nodeStatusMap, setNodeStatusMap] = useState({});
+  const [executionError, setExecutionError] = useState("");
   const [sidebarExpanded, setSidebarExpanded] = useState(true);
+  const pollingRef = useRef(null);
 
   const canUndo = useSelector(selectCanUndo);
   const canRedo = useSelector(selectCanRedo);
   const snapshot = useSelector((state) => selectSnapshot(state, flow.id));
   const currentHistory = useSelector(selectCurrentHistory);
   const prevFlowIdRef = useRef(flow.id);
+
+  const stopPolling = useCallback(() => {
+    if (pollingRef.current) {
+      clearInterval(pollingRef.current);
+      pollingRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     // Save current state to previous flow's snapshot before switching
@@ -270,13 +297,11 @@ export default function FlowEditor({ flow }) {
     (connection) => {
       const { source, target } = connection;
 
-      // RULE 1: each node must have only one parent
       if (hasParent(edges, target)) {
         alert("This node already has a parent.");
         return;
       }
 
-      // RULE 2: prevent cycles
       if (createsCycle(edges, source, target)) {
         alert("Cycle detected. Flow must be acyclic.");
         return;
@@ -289,7 +314,6 @@ export default function FlowEditor({ flow }) {
       }
 
       const newEdges = addEdge(connection, edges);
-
       setEdges(newEdges);
 
       dispatch(
@@ -331,7 +355,6 @@ export default function FlowEditor({ flow }) {
       event.preventDefault();
 
       const type = event.dataTransfer.getData("application/reactflow");
-
       if (typeof type === "undefined" || !type) {
         return;
       }
@@ -359,6 +382,94 @@ export default function FlowEditor({ flow }) {
     },
     [dispatch, nodes, edges, flow.id, setNodes, screenToFlowPosition],
   );
+
+  const handleExecuteFlowLogs = useCallback(async () => {
+    if (!nodes.length || executionState?.isRunning) return;
+
+    setExecutionError("");
+    setTerminalLogs([]);
+    setNodeStatusMap({});
+
+    try {
+      // Find the HTTP Method node to use its configured method and path
+      const entryNode = nodes.find((n) => n.data?.nodeType === "httpMethod");
+      const reqMethod = entryNode?.data?.config?.method || "GET";
+      const reqPath = entryNode?.data?.config?.path || "/";
+
+      const startResult = await dispatch(
+        startFlowExecution({
+          flowId: flow.id,
+          payload: {
+            method: reqMethod,
+            path: reqPath,
+            body: {},
+            headers: {},
+            query: {},
+            params: {},
+          },
+        }),
+      ).unwrap();
+
+      setExecutionState({
+        currentNodeId: null,
+        path: [],
+        isRunning: true,
+      });
+
+      stopPolling();
+      pollingRef.current = setInterval(async () => {
+        try {
+          const polled = await dispatch(
+            pollFlowExecution(startResult.executionId),
+          ).unwrap();
+
+          setExecutionState({
+            currentNodeId: polled.currentNodeId,
+            path: polled.completedNodeIds || [],
+            isRunning: polled.status === "running",
+          });
+
+          const lines = (polled.steps || []).map((step) => {
+            const ts = new Date(step.timestamp).toLocaleTimeString();
+            if (step.type === "node_failed") {
+              return `[${ts}] ${step.nodeLabel} failed: ${step.error}`;
+            }
+            if (step.type === "node_completed") {
+              return `[${ts}] ${step.nodeLabel} done in ${step.durationMs || 0}ms`;
+            }
+            return `[${ts}] ${step.nodeLabel} started`;
+          });
+          setTerminalLogs(lines);
+
+          const statusMap = {};
+          (polled.steps || []).forEach((step) => {
+            if (step.type === "node_completed") {
+              statusMap[step.nodeId] = "This has been done";
+            }
+            if (step.type === "node_failed") {
+              statusMap[step.nodeId] = `Error: ${step.error}`;
+            }
+            if (step.type === "node_started" && !statusMap[step.nodeId]) {
+              statusMap[step.nodeId] = "Running";
+            }
+          });
+          setNodeStatusMap(statusMap);
+
+          if (polled.status !== "running") {
+            stopPolling();
+            if (polled.status === "failed") {
+              setExecutionError(polled.error || "Execution failed");
+            }
+          }
+        } catch (err) {
+          stopPolling();
+          setExecutionError(err?.message || "Failed to poll execution logs");
+        }
+      }, 100);
+    } catch (err) {
+      setExecutionError(err?.message || "Failed to start execution");
+    }
+  }, [dispatch, flow.id, nodes.length, executionState?.isRunning, stopPolling]);
 
   const handleAddNode = useCallback(
     (nodeType) => {
@@ -809,6 +920,10 @@ export default function FlowEditor({ flow }) {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [handleUndo, handleRedo, handleSaveFlow, handleDeleteSelected]);
 
+  useEffect(() => {
+    return () => stopPolling();
+  }, [stopPolling]);
+
   return (
     <div className="w-full h-full bg-slate-800 rounded-lg overflow-hidden flex flex-col">
       {/* Toolbar */}
@@ -857,13 +972,13 @@ export default function FlowEditor({ flow }) {
         <div className="w-px h-6 bg-slate-700" />
 
         <button
-          onClick={simulateFlowExecution}
+          onClick={handleExecuteFlowLogs}
           disabled={!nodes.length || executionState?.isRunning}
           className="px-3 py-1.5 rounded bg-green-600 hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm transition flex items-center gap-2"
-          title="Simulate Flow Execution"
+          title="Execute flow and stream logs"
         >
           <PlayIcon />
-          {executionState?.isRunning ? "Running..." : "Run Flow"}
+          {executionState?.isRunning ? "Executing..." : "Execute Log"}
         </button>
 
         <button
@@ -909,6 +1024,7 @@ export default function FlowEditor({ flow }) {
                 executionState?.path.includes(n.id) &&
                 !executionState?.isRunning,
               executionOrder: executionState?.path.indexOf(n.id) + 1 || null,
+              executionHint: nodeStatusMap[n.id] || "",
             },
           }))}
           edges={edges.map((e) => ({
@@ -940,6 +1056,56 @@ export default function FlowEditor({ flow }) {
           <Background />
           <Controls />
         </ReactFlow>
+
+        <div className="absolute top-4 left-4 w-80 rounded-lg border border-slate-700 bg-black/80 p-3 backdrop-blur">
+          <div className="text-xs font-semibold text-emerald-300 mb-2">
+            Execution Console
+          </div>
+          <div className="h-36 overflow-y-auto font-mono text-xs text-slate-200 space-y-1">
+            {terminalLogs.length > 0 ? (
+              terminalLogs.map((line, idx) => (
+                <div key={`${line}-${idx}`}>{line}</div>
+              ))
+            ) : (
+              <div className="text-slate-500">
+                Run Execute Log to stream node output.
+              </div>
+            )}
+          </div>
+          {executionError && (
+            <div className="mt-2 text-xs text-red-400">{executionError}</div>
+          )}
+        </div>
+
+        <div className="absolute top-4 right-4 w-64 rounded-lg border border-slate-700 bg-slate-900/95 p-3">
+          <div className="text-xs font-semibold text-cyan-300 mb-2">
+            Node Progress
+          </div>
+          <div className="space-y-1 max-h-36 overflow-y-auto text-xs">
+            {Object.keys(nodeStatusMap).length === 0 && (
+              <div className="text-slate-500">
+                No node execution updates yet.
+              </div>
+            )}
+            {Object.entries(nodeStatusMap).map(([nodeId, status]) => (
+              <div
+                key={nodeId}
+                className="flex items-center justify-between gap-2"
+              >
+                <span className="text-slate-400 truncate">{nodeId}</span>
+                <span
+                  className={`truncate ${
+                    String(status).startsWith("Error")
+                      ? "text-red-400"
+                      : "text-emerald-300"
+                  }`}
+                >
+                  {status}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
       </div>
 
       {showNodeSearch && (

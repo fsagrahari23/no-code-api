@@ -72,6 +72,7 @@ export const executeFlow = async (
   flow,
   requestContext,
   userMongoConnection,
+  options = {},
 ) => {
   const startTime = performance.now();
   const { method, path, headers, body, params, query } = requestContext;
@@ -119,7 +120,7 @@ export const executeFlow = async (
       // Attach user-specific MongoDB connection
       context.mongoConnection = userMongoConnection;
 
-      await traverseFlow(flow, startNode, context, startTime);
+      await traverseFlow(flow, startNode, context, startTime, options);
       // console.log(context)
       if (!context.response) {
         throw Object.assign(new Error("No response node reached"), {
@@ -160,8 +161,21 @@ export const executeFlow = async (
 };
 
 // === TRAVERSAL ===
-const traverseFlow = async (flow, node, context, startTime) => {
+const traverseFlow = async (flow, node, context, startTime, options = {}) => {
   if (!node) return;
+
+  const nodeStartTime = performance.now();
+  let nodeFailed = false;
+
+  if (typeof options.onNodeEvent === "function") {
+    options.onNodeEvent({
+      type: "node_started",
+      nodeId: node.id,
+      nodeType: getNodeType(node),
+      nodeLabel: node.data?.label || getNodeType(node),
+      timestamp: new Date().toISOString(),
+    });
+  }
 
   console.log(
     `[Traverse] Visiting node: ${node.id} (type: ${getNodeType(node)})`,
@@ -254,9 +268,9 @@ const traverseFlow = async (flow, node, context, startTime) => {
         break;
       }
       case "condition":
-        return await executeCondition(flow, node, context, startTime);
+        return await executeCondition(flow, node, context, startTime, options);
       case "tryCatch":
-        return await executeTryCatch(flow, node, context, startTime);
+        return await executeTryCatch(flow, node, context, startTime, options);
       case "transform":
         await executeTransform(node, context);
         break;
@@ -272,14 +286,16 @@ const traverseFlow = async (flow, node, context, startTime) => {
             // Keep as string if not valid JSON
           }
         }
-       
+
         context.response = {
           status: node.data?.statusCode ?? node.data?.config?.statusCode ?? 200,
           headers: safeEvaluate(
             node.data?.headers ?? node.data?.config?.headers ?? {},
             context,
           ),
-          body: { [context.outVar]:context.variables[context?.outVar?.toString()]},
+          body: {
+            [context.outVar]: context.variables[context?.outVar?.toString()],
+          },
         };
         return;
       }
@@ -312,12 +328,35 @@ const traverseFlow = async (flow, node, context, startTime) => {
     for (const edge of edges) {
       const nextNode = flow.nodes.find((n) => n.id === edge.target);
       if (nextNode) {
-        await traverseFlow(flow, nextNode, context, startTime);
+        await traverseFlow(flow, nextNode, context, startTime, options);
       }
     }
   } catch (err) {
+    nodeFailed = true;
+    if (typeof options.onNodeEvent === "function") {
+      options.onNodeEvent({
+        type: "node_failed",
+        nodeId: node.id,
+        nodeType: getNodeType(node),
+        nodeLabel: node.data?.label || getNodeType(node),
+        error: err.message,
+        durationMs: Math.round(performance.now() - nodeStartTime),
+        timestamp: new Date().toISOString(),
+      });
+    }
     context.errors.push(err.message);
     throw err;
+  } finally {
+    if (!nodeFailed && typeof options.onNodeEvent === "function") {
+      options.onNodeEvent({
+        type: "node_completed",
+        nodeId: node.id,
+        nodeType: getNodeType(node),
+        nodeLabel: node.data?.label || getNodeType(node),
+        durationMs: Math.round(performance.now() - nodeStartTime),
+        timestamp: new Date().toISOString(),
+      });
+    }
   }
 };
 
@@ -355,7 +394,7 @@ const safeEvaluate = (expr, context) => {
     }
 
     // For strings with embedded expressions, do string replacement
-    return expr.replace(/\{\{(.+?)\}\}/g, (_, code) => {
+    let processed = expr.replace(/\{\{(.+?)\}\}/g, (_, code) => {
       try {
         const sandbox = {
           ...ALLOWED_GLOBALS,
@@ -382,6 +421,34 @@ const safeEvaluate = (expr, context) => {
         return null;
       }
     });
+
+    // Ensure raw JS objects/arrays typed without {{ }} are evaluated dynamically
+    let trimmed = processed.trim();
+    if ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
+      try {
+        return JSON.parse(trimmed); // Try strict JSON first
+      } catch {
+        try {
+          const sandbox = {
+            ...ALLOWED_GLOBALS,
+            ...context.variables,
+            $: context.variables,
+            variables: context.variables,
+            req: context.request,
+            request: context.request,
+          };
+          const script = new vm.Script(`(${trimmed})`, {
+            filename: "expression.vm",
+            timeout: 1000,
+          });
+          return script.runInNewContext(sandbox, { timeout: 1000 });
+        } catch (evalErr) {
+          return processed; // Fallback to raw string
+        }
+      }
+    }
+
+    return processed;
   }
 
   if (expr && typeof expr === "object") {
@@ -469,8 +536,8 @@ const executeMongoFind = async (node, context) => {
     console.log(`[MongoFind] Found ${results.length} documents`);
     // Store in outputVar if provided, otherwise use node ID
     const varName = outputVar || node.id;
-    context.response=results;
-    context.outVar = varName
+    context.response = results;
+    context.outVar = varName;
     context.variables[varName] = results;
   } catch (err) {
     console.log(`[MongoFind] ERROR: ${err.message}`);
@@ -487,7 +554,10 @@ const executeMongoInsert = async (node, context) => {
 
   const evaluatedDoc = parseIfJsonString(safeEvaluate(document, context));
 
-  console.log(`[MongoInsert] Collection: ${collection}, Document:`, evaluatedDoc);
+  console.log(
+    `[MongoInsert] Collection: ${collection}, Document:`,
+    evaluatedDoc,
+  );
 
   try {
     if (!context.mongoConnection) {
@@ -506,11 +576,6 @@ const executeMongoInsert = async (node, context) => {
       typeof evaluatedDoc === "object" && evaluatedDoc !== null
         ? evaluatedDoc
         : { value: evaluatedDoc };
-
-    // Merge with context variables if needed
-    if (context.variables) {
-      docToInsert = mergeDocument(context.variables, docToInsert);
-    }
 
     const result = await col.insertOne({
       ...docToInsert,
@@ -640,10 +705,16 @@ const executeMongoDelete = async (node, context) => {
   }
 };
 
-const executeCondition = async (flow, node, context, startTime) => {
+const executeCondition = async (
+  flow,
+  node,
+  context,
+  startTime,
+  options = {},
+) => {
   const { condition = "true" } = node.data?.config || {};
   const evaluatedCondition = safeEvaluate(condition, context);
-  console.log(evaluatedCondition,condition)
+  console.log(evaluatedCondition, condition);
   const edgeHandle = evaluatedCondition ? "if" : "else";
   const edge = flow.edges.find(
     (e) => e.source === node.id && e.sourceHandle === edgeHandle,
@@ -651,11 +722,17 @@ const executeCondition = async (flow, node, context, startTime) => {
   const nextNode = edge ? flow.nodes.find((n) => n.id === edge.target) : null;
 
   if (nextNode) {
-    await traverseFlow(flow, nextNode, context, startTime);
+    await traverseFlow(flow, nextNode, context, startTime, options);
   }
 };
 
-const executeTryCatch = async (flow, node, context, startTime) => {
+const executeTryCatch = async (
+  flow,
+  node,
+  context,
+  startTime,
+  options = {},
+) => {
   const tryEdge = flow.edges.find(
     (e) => e.source === node.id && e.sourceHandle === "try",
   );
@@ -668,7 +745,7 @@ const executeTryCatch = async (flow, node, context, startTime) => {
 
   try {
     if (tryNode) {
-      await traverseFlow(flow, tryNode, context, startTime);
+      await traverseFlow(flow, tryNode, context, startTime, options);
     }
   } catch (error) {
     context.variables.error = error.message;
@@ -676,7 +753,7 @@ const executeTryCatch = async (flow, node, context, startTime) => {
       ? flow.nodes.find((n) => n.id === catchEdge.target)
       : null;
     if (catchNode) {
-      await traverseFlow(flow, catchNode, context, startTime);
+      await traverseFlow(flow, catchNode, context, startTime, options);
     }
   }
 };
@@ -748,7 +825,11 @@ function mergeDocument(existing = {}, incoming = {}) {
   const result = { ...existing };
 
   for (const key of Object.keys(incoming)) {
-    if (result[key] && typeof result[key] === "object" && typeof incoming[key] === "object") {
+    if (
+      result[key] &&
+      typeof result[key] === "object" &&
+      typeof incoming[key] === "object"
+    ) {
       result[key] = { ...result[key], ...incoming[key] };
     } else {
       result[key] = incoming[key];

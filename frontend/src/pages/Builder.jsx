@@ -13,6 +13,7 @@ import {
 } from "../store/slices/flowsSlice.js";
 import FlowEditor from "../components/FlowEditor.jsx";
 import { ChevronLeft, ChevronRight, Menu, Palette, X } from "lucide-react";
+import ProjectTabs from "../components/ProjectTabs.jsx";
 
 export default function Builder() {
   const { projectId } = useParams();
@@ -127,7 +128,10 @@ export default function Builder() {
           >
             ← Dashboard
           </Link>
-          <h1 className="text-2xl font-bold">Flow Builder</h1>
+          <div>
+            <h1 className="text-2xl font-bold">Flow Builder</h1>
+            <ProjectTabs />
+          </div>
         </div>
         <div className="flex gap-2">
           <button

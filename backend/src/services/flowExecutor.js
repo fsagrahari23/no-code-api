@@ -49,7 +49,11 @@ const flowNeedsMongo = (flow) => {
   );
 };
 
-export const executeUserFlow = async (project, requestContext) => {
+export const executeUserFlow = async (
+  project,
+  requestContext,
+  options = {},
+) => {
   let client = null;
 
   console.log(`[FlowExecutor] Starting execution for project: ${project.id}`);
@@ -74,7 +78,12 @@ export const executeUserFlow = async (project, requestContext) => {
       await client.connect();
     }
 
-    const result = await executeFlow(project.flow, requestContext, client);
+    const result = await executeFlow(
+      project.flow,
+      requestContext,
+      client,
+      options,
+    );
     return result;
   } catch (error) {
     console.error("[Flow Executor] Execution failed:", {

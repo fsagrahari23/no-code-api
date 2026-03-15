@@ -64,6 +64,8 @@ import Builder from "./pages/Builder.jsx";
 import ApiDocs from "./pages/ApiDocs.jsx";
 import Playground from "./pages/Playground.jsx";
 import Logs from "./pages/Logs.jsx";
+import ProjectStats from "./pages/ProjectStats.jsx";
+import Profile from "./pages/Profile.jsx";
 
 import AdminDashboard from "./pages/AdminDashboard.jsx";
 import AdminUsers from "./pages/AdminUsers.jsx";
@@ -94,6 +96,10 @@ function App() {
         element={<ProtectedRoute component={Dashboard} />}
       />
       <Route
+        path="/profile"
+        element={<ProtectedRoute component={Profile} />}
+      />
+      <Route
         path="/project/:projectId/builder"
         element={<ProtectedRoute component={Builder} />}
       />
@@ -108,6 +114,10 @@ function App() {
       <Route
         path="/project/:projectId/logs"
         element={<ProtectedRoute component={Logs} />}
+      />
+      <Route
+        path="/project/:projectId/stats"
+        element={<ProtectedRoute component={ProjectStats} />}
       />
       {/* Admin routes */}
       <Route
