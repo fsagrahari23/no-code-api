@@ -88,9 +88,22 @@ router.get(
   asyncHandler(async (req, res) => {
     try {
       const result = await query(
-        "SELECT * FROM projects WHERE user_id = $1 ORDER BY created_at DESC",
+        `
+        SELECT 
+          p.*,
+          CASE 
+            WHEN p.user_id = $1 THEN 'owner'
+            ELSE pm.role
+          END AS role
+        FROM projects p
+        LEFT JOIN project_members pm
+          ON pm.project_id = p.id AND pm.user_id = $1
+        WHERE p.user_id = $1
+        OR pm.user_id = $1
+        `,
         [req.userId],
       );
+
       res.json(result.rows);
     } catch (err) {
       console.error("GET /projects error:", err);

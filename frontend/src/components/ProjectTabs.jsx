@@ -5,6 +5,8 @@ const tabs = [
   { label: "Test", to: "playground" },
   { label: "Activity", to: "logs" },
   { label: "Stats", to: "stats" },
+  { label: "Invite", to: "invite" },
+  { label: "Members", to: "members" },
 ];
 
 export default function ProjectTabs() {

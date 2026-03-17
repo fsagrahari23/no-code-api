@@ -2,7 +2,7 @@
 const eventListeners = {}
 
 export const publishEvent = async (eventType, data) => {
-  console.log(`[Event] ${eventType}:`, data)
+  console.log(`[Event] ${eventType}:`, data);
 
   if (eventListeners[eventType]) {
     for (const listener of eventListeners[eventType]) {

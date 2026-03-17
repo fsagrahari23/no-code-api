@@ -71,6 +71,9 @@ import AdminDashboard from "./pages/AdminDashboard.jsx";
 import AdminUsers from "./pages/AdminUsers.jsx";
 import AdminUserDetail from "./pages/AdminUserDetail.jsx";
 import AdminAuditLogs from "./pages/AdminAuditLogs.jsx";
+import AcceptInvite from "./pages/AcceptInvitePage.jsx";
+import ProjectMembers from "./pages/ProjectMembers.jsx";
+import InvitePage from "./pages/InvitePage.jsx";
 
 function App() {
   const dispatch = useDispatch();
@@ -95,10 +98,7 @@ function App() {
         path="/dashboard"
         element={<ProtectedRoute component={Dashboard} />}
       />
-      <Route
-        path="/profile"
-        element={<ProtectedRoute component={Profile} />}
-      />
+      <Route path="/profile" element={<ProtectedRoute component={Profile} />} />
       <Route
         path="/project/:projectId/builder"
         element={<ProtectedRoute component={Builder} />}
@@ -118,6 +118,21 @@ function App() {
       <Route
         path="/project/:projectId/stats"
         element={<ProtectedRoute component={ProjectStats} />}
+      />
+
+      <Route
+        path="/accept-invite/:token"
+        element={<ProtectedRoute component={AcceptInvite} />}
+      />
+
+      <Route
+        path="/project/:projectId/members"
+        element={<ProtectedRoute component={ProjectMembers} />}
+      />
+
+      <Route
+        path="/project/:projectId/invite"
+        element={<ProtectedRoute component={InvitePage} />}
       />
       {/* Admin routes */}
       <Route
