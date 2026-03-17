@@ -74,6 +74,8 @@ import AdminAuditLogs from "./pages/AdminAuditLogs.jsx";
 import AcceptInvite from "./pages/AcceptInvitePage.jsx";
 import ProjectMembers from "./pages/ProjectMembers.jsx";
 import InvitePage from "./pages/InvitePage.jsx";
+import Overview from "./pages/Overview.jsx";
+import Docs from "./pages/Docs.jsx";
 
 function App() {
   const dispatch = useDispatch();
@@ -94,11 +96,17 @@ function App() {
         path="/signup"
         element={isAuthenticated ? <Navigate to="/dashboard" /> : <Signup />}
       />
+
       <Route
         path="/dashboard"
         element={<ProtectedRoute component={Dashboard} />}
       />
       <Route path="/profile" element={<ProtectedRoute component={Profile} />} />
+      <Route path="/docs" element={<ProtectedRoute component={Docs} />} />
+      <Route
+        path="/overview"
+        element={<ProtectedRoute component={Overview} />}
+      />
       <Route
         path="/project/:projectId/builder"
         element={<ProtectedRoute component={Builder} />}

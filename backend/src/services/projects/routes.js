@@ -89,18 +89,26 @@ router.get(
     try {
       const result = await query(
         `
-        SELECT 
-          p.*,
-          CASE 
-            WHEN p.user_id = $1 THEN 'owner'
-            ELSE pm.role
-          END AS role
-        FROM projects p
-        LEFT JOIN project_members pm
-          ON pm.project_id = p.id AND pm.user_id = $1
-        WHERE p.user_id = $1
-        OR pm.user_id = $1
-        `,
+  SELECT 
+    p.*,
+
+    u.username AS owner_username,
+
+    CASE 
+      WHEN p.user_id = $1 THEN 'owner'
+      ELSE pm.role
+    END AS role
+
+  FROM projects p
+
+  JOIN users u ON u.id = p.user_id
+
+  LEFT JOIN project_members pm
+    ON pm.project_id = p.id AND pm.user_id = $1
+
+  WHERE p.user_id = $1
+  OR pm.user_id = $1
+  `,
         [req.userId],
       );
 
