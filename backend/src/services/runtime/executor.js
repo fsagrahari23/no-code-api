@@ -17,7 +17,7 @@ const ALLOWED_GLOBALS = {
   Number,
   Boolean,
   RegExp,
-  console: { log: () => {} }, // No-op logging
+  console: { log: () => { } }, // No-op logging
 };
 
 // Helper: resolve actual node type (React Flow uses type:"custom" with nodeType in data)
@@ -642,9 +642,9 @@ const executeMongoUpdate = async (node, context) => {
       Object.keys(evaluatedUpdate).some((k) => k.startsWith("$"));
     const updateDoc = hasUpdateOperator
       ? {
-          ...evaluatedUpdate,
-          $set: { ...(evaluatedUpdate.$set || {}), updatedAt: new Date() },
-        }
+        ...evaluatedUpdate,
+        $set: { ...(evaluatedUpdate.$set || {}), updatedAt: new Date() },
+      }
       : { $set: { ...evaluatedUpdate, updatedAt: new Date() } };
 
     if (action === "updateOne") {

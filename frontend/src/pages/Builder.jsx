@@ -14,6 +14,27 @@ import {
 import FlowEditor from "../components/FlowEditor.jsx";
 import { ChevronLeft, ChevronRight, Menu, Palette, X } from "lucide-react";
 import ProjectTabs from "../components/ProjectTabs.jsx";
+import {
+  ProjectBuilderCollabProvider,
+  useProjectBuilderCollab,
+} from "../context/ProjectBuilderCollabContext.jsx";
+
+function CollaborationHeader() {
+  const { onlineUsers } = useProjectBuilderCollab();
+  return (
+    <div className="flex -space-x-2 mr-4 relative cursor-pointer" title="Online Collaborators">
+      {onlineUsers?.map((u, i) => (
+        <div
+          key={u.id || i}
+          className="w-8 h-8 rounded-full bg-cyan-600 border-2 border-slate-950 flex items-center justify-center text-xs font-bold text-white shadow-md z-10 hover:z-20 transition"
+          title={u.username || u.email}
+        >
+          {(u.username || u.email || "U").charAt(0).toUpperCase()}
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export default function Builder() {
   const { projectId } = useParams();
@@ -118,23 +139,25 @@ export default function Builder() {
     );
 
   return (
-    <div className="min-h-screen bg-slate-950 text-white flex flex-col">
-      {/* Header */}
-      <header className="border-b border-slate-800 px-8 py-4 flex justify-between items-center">
-        <div className="flex items-center gap-6">
-          <Link
-            to="/dashboard"
-            className="text-emerald-400 hover:underline text-sm"
-          >
-            ← Dashboard
-          </Link>
-          <div>
-            <h1 className="text-2xl font-bold">Flow Builder</h1>
-            <ProjectTabs />
+    <ProjectBuilderCollabProvider projectId={projectId} activeFlow={currentFlow}>
+      <div className="min-h-screen bg-slate-950 text-white flex flex-col">
+        {/* Header */}
+        <header className="border-b border-slate-800 px-8 py-4 flex justify-between items-center">
+          <div className="flex items-center gap-6">
+            <Link
+              to="/dashboard"
+              className="text-emerald-400 hover:underline text-sm"
+            >
+              ← Dashboard
+            </Link>
+            <div>
+              <h1 className="text-2xl font-bold">Flow Builder</h1>
+              <ProjectTabs />
+            </div>
           </div>
-        </div>
-        <div className="flex gap-2">
-          <button
+          <div className="flex items-center gap-2">
+            <CollaborationHeader />
+            <button
             onClick={handleCreateFlow}
             className="px-4 py-2 rounded bg-slate-800 hover:bg-slate-700"
           >
@@ -324,6 +347,7 @@ export default function Builder() {
           </aside>
         )}
       </div>
-    </div>
+      </div>
+    </ProjectBuilderCollabProvider>
   );
 }

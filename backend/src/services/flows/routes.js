@@ -5,6 +5,7 @@ import { publishEvent } from "../../queue/eventBus.js";
 import crypto from "crypto";
 import { executeUserFlow } from "../flowExecutor.js";
 import { logRequest } from "../logs/logger.js";
+import { getFlowAccess, getProjectAccess } from "../collaboration/access.js";
 
 const router = express.Router();
 
@@ -33,7 +34,14 @@ router.get(
   authenticate,
   asyncHandler(async (req, res) => {
     const projectResult = await query(
-      "SELECT id FROM projects WHERE id = $1 AND user_id = $2",
+      `
+        SELECT DISTINCT p.id
+        FROM projects p
+        LEFT JOIN project_members pm
+          ON pm.project_id = p.id
+        WHERE p.id = $1
+          AND (p.user_id = $2 OR pm.user_id = $2)
+      `,
       [req.params.projectId, req.userId],
     );
 
@@ -56,12 +64,9 @@ router.post(
   asyncHandler(async (req, res) => {
     const { name, description } = req.body;
 
-    const projectResult = await query(
-      "SELECT id FROM projects WHERE id = $1 AND user_id = $2",
-      [req.params.projectId, req.userId],
-    );
+    const projectResult = await getProjectAccess(req.params.projectId, req.userId);
 
-    if (projectResult.rows.length === 0) {
+    if (!projectResult) {
       return res.status(404).json({ error: "Project not found" });
     }
 
@@ -87,16 +92,13 @@ router.get(
   "/:flowId",
   authenticate,
   asyncHandler(async (req, res) => {
-    const flowResult = await query(
-      "SELECT * FROM flows WHERE id = $1 AND user_id = $2",
-      [req.params.flowId, req.userId],
-    );
+    const flow = await getFlowAccess(req.params.flowId, req.userId);
 
-    if (flowResult.rows.length === 0) {
+    if (!flow) {
       return res.status(404).json({ error: "Flow not found" });
     }
 
-    res.json(flowResult.rows[0]);
+    res.json(flow);
   }),
 );
 
@@ -107,6 +109,12 @@ router.patch(
   asyncHandler(async (req, res) => {
     const { name, description, nodes, edges } = req.body;
 
+    const access = await getFlowAccess(req.params.flowId, req.userId);
+
+    if (!access) {
+      return res.status(404).json({ error: "Flow not found" });
+    }
+
     const flowResult = await query(
       `UPDATE flows 
        SET name = COALESCE($1, name), 
@@ -114,7 +122,7 @@ router.patch(
            nodes = COALESCE($3, nodes),
            edges = COALESCE($4, edges),
            version = version + 1
-       WHERE id = $5 AND user_id = $6 
+       WHERE id = $5
        RETURNING *`,
       [
         name || null,
@@ -122,7 +130,6 @@ router.patch(
         nodes ? JSON.stringify(nodes) : null,
         edges ? JSON.stringify(edges) : null,
         req.params.flowId,
-        req.userId,
       ],
     );
 
@@ -148,12 +155,18 @@ router.post(
   "/:flowId/deploy",
   authenticate,
   asyncHandler(async (req, res) => {
+    const access = await getFlowAccess(req.params.flowId, req.userId);
+
+    if (!access) {
+      return res.status(404).json({ error: "Flow not found" });
+    }
+
     const flowResult = await query(
       `UPDATE flows 
        SET deployed = true, deployed_at = CURRENT_TIMESTAMP 
-       WHERE id = $1 AND user_id = $2 
+       WHERE id = $1
        RETURNING *`,
-      [req.params.flowId, req.userId],
+      [req.params.flowId],
     );
 
     if (flowResult.rows.length === 0) {
@@ -177,17 +190,19 @@ router.post(
   "/:flowId/execute-log",
   authenticate,
   asyncHandler(async (req, res) => {
+    const access = await getFlowAccess(req.params.flowId, req.userId);
+
+    if (!access) {
+      return res.status(404).json({ error: "Flow not found" });
+    }
+
     const flowResult = await query(
       `SELECT f.*, p.mongo_uri, p.id AS project_id
        FROM flows f
        JOIN projects p ON p.id = f.project_id
-       WHERE f.id = $1 AND f.user_id = $2`,
-      [req.params.flowId, req.userId],
+       WHERE f.id = $1`,
+      [req.params.flowId],
     );
-
-    if (flowResult.rows.length === 0) {
-      return res.status(404).json({ error: "Flow not found" });
-    }
 
     const flow = flowResult.rows[0];
     const deploymentId = crypto.randomUUID();

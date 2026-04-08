@@ -10,8 +10,10 @@ import ReactFlow, {
   addEdge,
   Handle,
   useReactFlow,
+  useViewport,
 } from "reactflow";
 import "reactflow/dist/style.css";
+import { useProjectBuilderCollab } from "../context/ProjectBuilderCollabContext.jsx";
 import {
   updateFlow,
   startFlowExecution,
@@ -172,6 +174,35 @@ const nodeTypes = {
   custom: CustomNode,
 };
 
+const LiveCursors = ({ cursors }) => {
+  const { x, y, zoom } = useViewport();
+
+  if (!cursors || cursors.length === 0) return null;
+
+  return (
+    <>
+      {cursors.map((cursor) => {
+        if (!cursor.cursor?.x || !cursor.cursor?.y) return null;
+        const left = cursor.cursor.x * zoom + x;
+        const top = cursor.cursor.y * zoom + y;
+        const lbl = (cursor.username || cursor.email || "U")
+          .charAt(0)
+          .toUpperCase();
+
+        return (
+          <div
+            key={cursor.clientId}
+            className="absolute z-50 pointer-events-none transition-all duration-75 flex items-center justify-center w-6 h-6 bg-cyan-600 rounded-full border border-white shadow-md text-white font-bold text-xs"
+            style={{ transform: `translate(${left}px, ${top}px)` }}
+          >
+            {lbl}
+          </div>
+        );
+      })}
+    </>
+  );
+};
+
 export default function FlowEditor({ flow }) {
   const dispatch = useDispatch();
   const { screenToFlowPosition } = useReactFlow();
@@ -189,11 +220,107 @@ export default function FlowEditor({ flow }) {
   const [sidebarExpanded, setSidebarExpanded] = useState(true);
   const pollingRef = useRef(null);
 
+  const { cursors, updateCursor, sharedFlowState, publishFlowState, hasActiveCollaboration, broadcastExecution, remoteExecution } = useProjectBuilderCollab();
+
+  // Guard: prevents re-broadcasting state we received from a remote user (breaks ping-pong loop)
+  const applyingRemoteExecutionRef = useRef(false);
+
+  // Broadcast local execution state to all collaborators (skipped when applying remote state)
+  useEffect(() => {
+    if (!broadcastExecution || !flow?.id || applyingRemoteExecutionRef.current) return;
+    broadcastExecution({
+      flowId: flow.id,
+      executionState,
+      terminalLogs,
+      nodeStatusMap,
+    });
+  }, [executionState, terminalLogs, nodeStatusMap, broadcastExecution, flow?.id]);
+
+  // Apply remote execution state without triggering a re-broadcast
+  useEffect(() => {
+    if (!remoteExecution || String(remoteExecution.flowId) !== String(flow.id)) return;
+    applyingRemoteExecutionRef.current = true;
+    if (remoteExecution.executionState !== undefined) setExecutionState(remoteExecution.executionState);
+    if (remoteExecution.terminalLogs !== undefined) setTerminalLogs(remoteExecution.terminalLogs);
+    if (remoteExecution.nodeStatusMap !== undefined) setNodeStatusMap(remoteExecution.nodeStatusMap);
+    // Release after React re-renders so the broadcast effect sees the flag
+    setTimeout(() => { applyingRemoteExecutionRef.current = false; }, 0);
+  }, [remoteExecution, flow.id]);
+
+  const handlePointerMove = useCallback(
+    (event) => {
+      if (!updateCursor) return;
+      const position = screenToFlowPosition({
+        x: event.clientX,
+        y: event.clientY,
+      });
+      updateCursor(position);
+    },
+    [screenToFlowPosition, updateCursor]
+  );
+
   const canUndo = useSelector(selectCanUndo);
   const canRedo = useSelector(selectCanRedo);
   const snapshot = useSelector((state) => selectSnapshot(state, flow.id));
   const currentHistory = useSelector(selectCurrentHistory);
   const prevFlowIdRef = useRef(flow.id);
+
+  // Publish to Collaboration Session (debounced 150ms to prevent flooding on rapid changes)
+  // Includes nodeConfigs merged into node data so remote users see config changes in real-time
+  const applyingFromRemoteRef = useRef(false);
+  const publishTimerRef = useRef(null);
+  useEffect(() => {
+    if (!hasActiveCollaboration || applyingFromRemoteRef.current) return;
+    clearTimeout(publishTimerRef.current);
+    publishTimerRef.current = setTimeout(() => {
+      if (applyingFromRemoteRef.current) return;
+      const mergedNodes = nodes.map((node) =>
+        nodeConfigs[node.id]
+          ? { ...node, data: { ...node.data, config: nodeConfigs[node.id] } }
+          : node
+      );
+      publishFlowState({ flowId: flow.id, nodes: mergedNodes, edges });
+    }, 150);
+    return () => clearTimeout(publishTimerRef.current);
+  }, [nodes, edges, nodeConfigs, hasActiveCollaboration, publishFlowState, flow.id]);
+
+  // Read from Collaboration Session
+  const edgeKey = (e) => `${e.id}::${e.source}::${e.target}::${e.sourceHandle || ""}::${e.targetHandle || ""}`;
+  const nodeKey = (n) => `${n.id}::${JSON.stringify(n.position)}::${JSON.stringify(n.data)}`;
+  const sortedKeys = (arr, keyFn) => arr.map(keyFn).sort().join("|");
+
+  useEffect(() => {
+    if (!hasActiveCollaboration || !sharedFlowState?.nodes) return;
+
+    const localNodesKey = sortedKeys(nodes, nodeKey);
+    const remoteNodesKey = sortedKeys(sharedFlowState.nodes, nodeKey);
+    const localEdgesKey = sortedKeys(edges, edgeKey);
+    const remoteEdgesKey = sortedKeys(sharedFlowState.edges || [], edgeKey);
+
+    const nodesDiffer = localNodesKey !== remoteNodesKey;
+    const edgesDiffer = localEdgesKey !== remoteEdgesKey;
+
+    if (!nodesDiffer && !edgesDiffer) return;
+
+    applyingFromRemoteRef.current = true;
+    if (nodesDiffer) {
+      setNodes(sharedFlowState.nodes);
+      // Sync nodeConfigs from remote nodes
+      const remoteConfigs = {};
+      sharedFlowState.nodes.forEach((n) => {
+        if (n.data?.config) remoteConfigs[n.id] = n.data.config;
+      });
+      if (Object.keys(remoteConfigs).length > 0) {
+        setNodeConfigs((prev) => ({ ...prev, ...remoteConfigs }));
+      }
+    }
+    if (edgesDiffer) {
+      setEdges(sharedFlowState.edges || []);
+    }
+    // Use a longer timeout to ensure React finishes re-rendering before publish can fire
+    setTimeout(() => { applyingFromRemoteRef.current = false; }, 200);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sharedFlowState, hasActiveCollaboration]);
 
   const stopPolling = useCallback(() => {
     if (pollingRef.current) {
@@ -1010,7 +1137,9 @@ export default function FlowEditor({ flow }) {
 
       {/* Canvas */}
       <div className="flex-1 relative">
+        <LiveCursors cursors={cursors} />
         <ReactFlow
+          onPointerMove={handlePointerMove}
           nodes={nodes.map((n) => ({
             ...n,
             type: "custom",
