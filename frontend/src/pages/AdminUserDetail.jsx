@@ -5,6 +5,7 @@ import { useParams } from "react-router-dom"
 import axios from "axios"
 import AdminSidebar from "../components/AdminSidebar"
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card"
+import { apiRoutes } from "@/lib/config"
 
 export default function AdminUserDetail() {
   const { userId } = useParams()
@@ -22,19 +23,19 @@ export default function AdminUserDetail() {
     const fetchUserDetails = async () => {
       try {
         const [profileRes, activityRes, projectsRes, flowsRes, usageRes] = await Promise.all([
-          axios.get(`http://localhost:5000/api/admin/users/${userId}/profile`, {
+          axios.get(`${apiRoutes.admin}/users/${userId}/profile`, {
             headers: { Authorization: `Bearer ${token}` },
           }),
-          axios.get(`http://localhost:5000/api/admin/users/${userId}/activity?limit=20`, {
+          axios.get(`${apiRoutes.admin}/users/${userId}/activity?limit=20`, {
             headers: { Authorization: `Bearer ${token}` },
           }),
-          axios.get(`http://localhost:5000/api/admin/users/${userId}/projects-stats`, {
+          axios.get(`${apiRoutes.admin}/users/${userId}/projects-stats`, {
             headers: { Authorization: `Bearer ${token}` },
           }),
-          axios.get(`http://localhost:5000/api/admin/users/${userId}/flows-stats`, {
+          axios.get(`${apiRoutes.admin}/users/${userId}/flows-stats`, {
             headers: { Authorization: `Bearer ${token}` },
           }),
-          axios.get(`http://localhost:5000/api/admin/users/${userId}/usage`, {
+          axios.get(`${apiRoutes.admin}/users/${userId}/usage`, {
             headers: { Authorization: `Bearer ${token}` },
           }),
         ])

@@ -4,6 +4,7 @@ import { useParams, Link } from "react-router-dom"
 import { useDispatch, useSelector } from "react-redux"
 import { useEffect } from "react"
 import { fetchFlows } from "../store/slices/flowsSlice.js"
+import { envConfig } from "@/lib/config"
 
 export default function ApiDocs() {
   const { projectId } = useParams()
@@ -49,7 +50,7 @@ export default function ApiDocs() {
                   <div>
                     <h4 className="font-semibold mb-2">Example Request</h4>
                     <div className="bg-slate-800 rounded p-2 font-mono text-xs text-slate-300 overflow-x-auto">
-                      curl -X GET "http://localhost:5000/api/user/project"
+                      {`curl -X GET "${envConfig.apiBasePath}/user/project"`}
                     </div>
                   </div>
                   <div>

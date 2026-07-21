@@ -1,7 +1,8 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import axios from "axios";
+import { apiRoutes } from "@/lib/config";
 
-const API_URL = "http://localhost:5000/api/auth";
+const API_URL = apiRoutes.auth;
 
 export const signup = createAsyncThunk(
   "auth/signup",

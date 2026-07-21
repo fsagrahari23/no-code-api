@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Mail, Users, Search, CheckCircle, UserPlus } from "lucide-react";
+import { envConfig } from "@/lib/config";
 
 /**
  * Docs page with Collaboration section added
@@ -63,12 +64,12 @@ export default function Docs() {
             <div className="bg-slate-900 p-4 rounded border border-slate-700">
               <pre className="text-sm font-mono text-emerald-400 whitespace-pre-wrap">
                 {`# Create user
-curl -X POST http://localhost:3000/api/projects/[projectId]/users \
+curl -X POST ${envConfig.apiBasePath}/projects/[projectId]/users \
   -H "Content-Type: application/json" \
   -d '{"name":"John","email":"john@example.com"}'
 
 # Get users
-curl http://localhost:3000/api/projects/[projectId]/users`}
+curl ${envConfig.apiBasePath}/projects/[projectId]/users`}
               </pre>
             </div>
           </div>

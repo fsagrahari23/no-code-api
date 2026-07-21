@@ -13,10 +13,11 @@ import { useSelector } from "react-redux";
 import { io } from "socket.io-client";
 import * as Y from "yjs";
 import { SocketIOProvider } from "y-socket.io";
+import { envConfig } from "@/lib/config";
 
 const ProjectBuilderCollabContext = createContext(null);
 
-const SOCKET_URL = "http://localhost:5000";
+const SOCKET_URL = envConfig.socketUrl;
 const YJS_ORIGIN = "builder-collab-local";
 
 const sortById = (items) =>

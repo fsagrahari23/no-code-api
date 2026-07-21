@@ -26,6 +26,7 @@ import {
   ChevronDown,
   LogOut,
 } from "lucide-react";
+import { buildApiDocsUrl } from "@/lib/config";
 
 /**
  * Professional Dashboard
@@ -455,18 +456,22 @@ function ProjectCard({ project, onDelete, onToggle }) {
       </div>
 
       <div className="mt-4 flex items-center justify-between">
-        <Link
-          to={project.base_url || "#"}
+        <a
+          href={project.base_url || "#"}
           className="text-xs text-slate-400 hover:underline truncate max-w-[60%]"
+          target={project.base_url ? "_blank" : undefined}
+          rel={project.base_url ? "noreferrer" : undefined}
         >
           {project.base_url || "No base URL"}
-        </Link>
-        <Link
-          to={`http://localhost:5000/api/docs/${project.owner_username}/${project.slug}`}
+        </a>
+        <a
+          href={buildApiDocsUrl(project.owner_username, project.slug)}
           className="text-xs text-amber-300 font-semibold hover:underline"
+          target="_blank"
+          rel="noreferrer"
         >
-          Docs →
-        </Link>
+          Docs ->
+        </a>
       </div>
     </article>
   );

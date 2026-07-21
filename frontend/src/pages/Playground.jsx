@@ -142,6 +142,7 @@ import { useSelector, useDispatch } from "react-redux";
 import { fetchProjectApiKeys } from "../store/slices/projectsSlice";
 import axios from "axios";
 import ProjectTabs from "../components/ProjectTabs.jsx";
+import { buildProjectApiUrl, buildProjectRuntimeUrl } from "@/lib/config";
 
 export default function Playground() {
   const { projectId } = useParams();
@@ -162,7 +163,7 @@ export default function Playground() {
     const fetchProject = async () => {
       try {
         const res = await axios.get(
-          `http://localhost:5000/api/projects/${projectId}`,
+          buildProjectApiUrl(projectId),
           {
             headers: { Authorization: `Bearer ${token}` },
           },
@@ -198,7 +199,7 @@ export default function Playground() {
         throw new Error("Missing username or project slug");
       }
 
-      const url = `http://localhost:5000/${user.username}/${project.slug}${path}`;
+      const url = buildProjectRuntimeUrl(user.username, project.slug, path);
 
       const config = {
         method,
